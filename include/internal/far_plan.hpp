@@ -1,5 +1,6 @@
 #pragma once
 
+#include "duckdb/common/atomic.hpp"
 #include "duckdb/common/map.hpp"
 #include "duckdb/main/client_context_state.hpp"
 #include "duckdb/planner/binder.hpp"
@@ -25,6 +26,15 @@ struct CrossingFarSeams : public ClientContextState {
 
 void RegisterCrossingFarFunctions(DatabaseInstance &db);
 
+//! How a slice's output adds to its statement's row count.
+enum class CrossingFarRowCount : uint8_t {
+	NONE,
+	//! Each row sent.
+	ROWS,
+	//! The written-row count in the first column of each row sent: a write without RETURNING.
+	WRITTEN
+};
+
 struct CrossingFarSlice {
 	idx_t id = 0;
 	//! Near keeps the rows in the order the stream's batches give.
@@ -32,11 +42,14 @@ struct CrossingFarSlice {
 	//! Runs after every earlier slice in `slices` order: one transaction cannot have a table
 	//! scanned while it changes it.
 	bool writes = false;
+	CrossingFarRowCount count = CrossingFarRowCount::NONE;
 	unique_ptr<LogicalOperator> plan;
 };
 
-//! One plan of the statement's slices, each ending in a stream. It produces no rows.
+//! One plan of the statement's slices, each ending in a stream. It produces no rows. Each slice adds to `rows` as its
+//! `count` says.
 unique_ptr<LogicalOperator> MakeFarRoot(Binder &binder, CrossingLink &link, idx_t streams,
-                                        vector<CrossingFarSlice> slices, shared_ptr<CrossingFailure> failure);
+                                        vector<CrossingFarSlice> slices, shared_ptr<CrossingFailure> failure,
+                                        shared_ptr<atomic<idx_t>> rows);
 
 } // namespace duckdb

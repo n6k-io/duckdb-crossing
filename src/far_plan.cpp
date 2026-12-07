@@ -121,13 +121,16 @@ TableFunction SeamRowsFunction(const char *name, OrderPreservationType order) {
 class PhysicalStreamOut : public PhysicalOperator {
 public:
 	PhysicalStreamOut(PhysicalPlan &physical_plan, vector<LogicalType> types_p, CrossingStreamSink sink_p,
-	                  bool writes_p, idx_t estimated_cardinality)
+	                  bool writes_p, CrossingFarRowCount count_p, shared_ptr<atomic<idx_t>> rows_p,
+	                  idx_t estimated_cardinality)
 	    : PhysicalOperator(physical_plan, PhysicalOperatorType::EXTENSION, std::move(types_p), estimated_cardinality),
-	      sink(std::move(sink_p)), writes(writes_p) {
+	      sink(std::move(sink_p)), writes(writes_p), count(count_p), rows(std::move(rows_p)) {
 	}
 
 	CrossingStreamSink sink;
 	bool writes;
+	CrossingFarRowCount count;
+	shared_ptr<atomic<idx_t>> rows;
 
 	bool IsSink() const override {
 		return true;
@@ -148,6 +151,7 @@ public:
 		return sink.LocalState();
 	}
 	SinkResultType Sink(ExecutionContext &, DataChunk &chunk, OperatorSinkInput &input) const override {
+		Count(chunk);
 		return sink.Sink(chunk, input);
 	}
 	SinkCombineResultType Combine(ExecutionContext &, OperatorSinkCombineInput &input) const override {
@@ -165,6 +169,23 @@ public:
 	}
 	string GetName() const override {
 		return "CROSSING_STREAM_OUT";
+	}
+
+private:
+	void Count(DataChunk &chunk) const {
+		if (count == CrossingFarRowCount::ROWS) {
+			*rows += chunk.size();
+			return;
+		}
+		if (count != CrossingFarRowCount::WRITTEN) {
+			return;
+		}
+		for (idx_t r = 0; r < chunk.size(); r++) {
+			auto written = chunk.GetValue(0, r);
+			if (!written.IsNull()) {
+				*rows += written.GetValue<idx_t>();
+			}
+		}
 	}
 };
 
@@ -249,9 +270,10 @@ protected:
 class LogicalStreamOut : public LogicalFarOperator {
 public:
 	LogicalStreamOut(TableIndex table_index_p, CrossingLink &link_p, idx_t streams_p, idx_t slice_p, bool ordered_p,
-	                 bool writes_p, unique_ptr<LogicalOperator> plan, shared_ptr<CrossingFailure> failure_p)
+	                 bool writes_p, CrossingFarRowCount count_p, unique_ptr<LogicalOperator> plan,
+	                 shared_ptr<CrossingFailure> failure_p, shared_ptr<atomic<idx_t>> rows_p)
 	    : LogicalFarOperator(table_index_p), link(link_p), streams(streams_p), slice(slice_p), ordered(ordered_p),
-	      writes(writes_p), failure(std::move(failure_p)) {
+	      writes(writes_p), count(count_p), failure(std::move(failure_p)), rows(std::move(rows_p)) {
 		plan->ResolveOperatorTypes();
 		auto bindings = plan->GetColumnBindings();
 		for (idx_t c = 0; c < bindings.size(); c++) {
@@ -265,7 +287,9 @@ public:
 	idx_t slice;
 	bool ordered;
 	bool writes = false;
+	CrossingFarRowCount count;
 	shared_ptr<CrossingFailure> failure;
+	shared_ptr<atomic<idx_t>> rows;
 
 	string GetName() const override {
 		return "CROSSING_STREAM_OUT";
@@ -281,8 +305,8 @@ public:
 		CrossingStreamSink sink(link, streams, slice, false, std::move(columns), row_types, ordered,
 		                        !ordered || PhysicalPlanGenerator::UseBatchIndex(context, child), failure,
 		                        ClientConfig::GetConfig(context).max_streaming_buffer_size);
-		auto &out =
-		    planner.Make<PhysicalStreamOut>(std::move(row_types), std::move(sink), writes, estimated_cardinality);
+		auto &out = planner.Make<PhysicalStreamOut>(std::move(row_types), std::move(sink), writes, count, rows,
+		                                            estimated_cardinality);
 		out.children.push_back(child);
 		return out;
 	}
@@ -318,12 +342,13 @@ void RegisterCrossingFarFunctions(DatabaseInstance &db) {
 }
 
 unique_ptr<LogicalOperator> MakeFarRoot(Binder &binder, CrossingLink &link, idx_t streams,
-                                        vector<CrossingFarSlice> slices, shared_ptr<CrossingFailure> failure) {
+                                        vector<CrossingFarSlice> slices, shared_ptr<CrossingFailure> failure,
+                                        shared_ptr<atomic<idx_t>> rows) {
 	auto root = make_uniq<LogicalFarRoot>(binder.GenerateTableIndex());
 	for (auto &slice : slices) {
 		root->children.push_back(make_uniq<LogicalStreamOut>(binder.GenerateTableIndex(), link, streams, slice.id,
-		                                                     slice.ordered, slice.writes, std::move(slice.plan),
-		                                                     failure));
+		                                                     slice.ordered, slice.writes, slice.count,
+		                                                     std::move(slice.plan), failure, rows));
 	}
 	return std::move(root);
 }
