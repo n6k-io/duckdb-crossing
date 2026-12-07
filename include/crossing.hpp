@@ -132,6 +132,10 @@ public:
 
 	void Wake() const;
 
+	bool operator==(const CrossingWaker &other) const {
+		return parking == other.parking;
+	}
+
 private:
 	friend struct CrossingParking;
 	explicit CrossingWaker(shared_ptr<CrossingParking> parking_p) : parking(std::move(parking_p)) {
