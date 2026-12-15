@@ -106,7 +106,8 @@ struct CrossingSchema {
 	}
 };
 
-//! A table a far plan reads or writes, for CrossingFarOptions::floors.
+//! A table or view a far plan reads or writes, for CrossingFarOptions::floors. The tables a view reads are not asked
+//! about.
 struct CrossingFloor {
 	//! Empty: the catalog far binds in.
 	string catalog;
@@ -120,8 +121,8 @@ struct CrossingFloor {
 };
 
 //! What stands for a table far reads or writes: a TableRef producing its columns, in order, then its `rowid`. An
-//! UPDATE or DELETE reaches only rows it produces, and a MERGE into a table it replaces is refused. Null means the
-//! table itself.
+//! UPDATE or DELETE reaches only rows it produces, and a MERGE into a table it replaces is refused. A view has no
+//! `rowid`. Null means the table or view itself.
 using CrossingFloorResolver = std::function<unique_ptr<TableRef>(const CrossingFloor &)>;
 
 struct CrossingParking;

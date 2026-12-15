@@ -1,6 +1,8 @@
 #include "crossing_substrait.hpp"
 #include "substrait_types.hpp"
+#include "internal/row_policy.hpp"
 
+#include "duckdb/catalog/catalog.hpp"
 #include "duckdb/common/enum_util.hpp"
 #include "duckdb/common/exception/binder_exception.hpp"
 #include "duckdb/common/enums/set_operation_type.hpp"
@@ -907,7 +909,25 @@ private:
 			exprs.push_back(field == columns.size() ? make_uniq<ColumnRefExpression>(Identifier("rowid"))
 			                                        : make_uniq<ColumnRefExpression>(columns[field].Name()));
 		}
+		auto &read_catalog = names.size() == 3 ? names[0] : catalog;
+		if (resolver && IsView(read_catalog, names[names.size() - 2], names.back())) {
+			vector<unique_ptr<ParsedExpression>> arguments;
+			arguments.push_back(ConstantExpression::String(read_catalog));
+			arguments.push_back(ConstantExpression::String(names[names.size() - 2]));
+			arguments.push_back(ConstantExpression::String(names.back()));
+			auto view = make_uniq<TableFunctionRef>();
+			view->function =
+			    make_uniq<FunctionExpression>(Identifier(CROSSING_VIEW_ROWS_FUNCTION), std::move(arguments));
+			return Numbered(std::move(view), std::move(exprs));
+		}
 		return Numbered(rel->GetTableRef(), std::move(exprs));
+	}
+
+	bool IsView(const string &in_catalog, const string &schema, const string &name) {
+		EntryLookupInfo lookup(CatalogType::TABLE_ENTRY,
+		                       QualifiedName(Identifier(in_catalog), Identifier(schema), Identifier(name)));
+		auto entry = Catalog::GetEntry(*conn.context, lookup, OnEntryNotFound::RETURN_NULL);
+		return entry && entry->type == CatalogType::VIEW_ENTRY;
 	}
 
 	Built JoinLike(yyjson_val *left_node, yyjson_val *right_node, const string &type_name, yyjson_val *expression,

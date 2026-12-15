@@ -1,9 +1,12 @@
 #include "internal/row_policy.hpp"
 
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/catalog/catalog_entry/view_catalog_entry.hpp"
 #include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/statement/select_statement.hpp"
+#include "duckdb/parser/tableref/basetableref.hpp"
+#include "duckdb/planner/bind_context.hpp"
 #include "duckdb/planner/expression/bound_columnref_expression.hpp"
 #include "duckdb/planner/operator/logical_delete.hpp"
 #include "duckdb/planner/operator/logical_get.hpp"
@@ -31,6 +34,23 @@ optional_ptr<LogicalGet> TargetScan(LogicalOperator &write, TableCatalogEntry &t
 	}
 }
 
+unique_ptr<FunctionData> ViewRowsBind(ClientContext &context, TableFunctionBindInput &input,
+                                      vector<LogicalType> &return_types, vector<Identifier> &names) {
+	EntryLookupInfo lookup(CatalogType::TABLE_ENTRY,
+	                       QualifiedName(Identifier(input.inputs[0].ToString()), Identifier(input.inputs[1].ToString()),
+	                                     Identifier(input.inputs[2].ToString())));
+	auto &view = Catalog::GetEntry(context, lookup, OnEntryNotFound::THROW_EXCEPTION)->Cast<ViewCatalogEntry>();
+	view.BindView(context);
+	auto columns = view.GetColumnInfo();
+	return_types = columns->types;
+	names = BindContext::AliasColumnNames(view.name, columns->names, view.aliases);
+	return make_uniq<TableFunctionData>();
+}
+
+void ViewRowsScan(ClientContext &, TableFunctionInput &, DataChunk &) {
+	throw InternalException("crossing: a view was not replaced before it ran");
+}
+
 class RowPolicies {
 public:
 	RowPolicies(Binder &binder_p, const string &catalog_p, const CrossingFloorResolver &resolver_p, CrossingVerb verb_p,
@@ -56,22 +76,29 @@ public:
 private:
 	void Police(unique_ptr<LogicalOperator> &op) {
 		auto &get = op->Cast<LogicalGet>();
+		auto is_view = get.function.GetName() == CROSSING_VIEW_ROWS_FUNCTION;
 		auto table = get.GetTable();
-		if (!table) {
+		if (!table && !is_view) {
 			return;
 		}
 		CrossingFloor floor;
-		auto &table_catalog = table->ParentCatalog().GetName().GetIdentifierName();
-		floor.catalog = table_catalog == catalog ? string() : table_catalog;
-		floor.schema = table->ParentSchema().name.GetIdentifierName();
-		floor.table = table->name.GetIdentifierName();
+		auto source_catalog =
+		    is_view ? get.parameters[0].ToString() : table->ParentCatalog().GetName().GetIdentifierName();
+		floor.catalog = source_catalog == catalog ? string() : source_catalog;
+		floor.schema = is_view ? get.parameters[1].ToString() : table->ParentSchema().name.GetIdentifierName();
+		floor.table = is_view ? get.parameters[2].ToString() : table->name.GetIdentifierName();
 		if (target.get() == &get) {
 			floor.verb = verb;
 			floor.reads_rows = reads_rows;
 		}
 		auto policy = resolver(floor);
 		if (!policy) {
-			return;
+			if (!is_view) {
+				return;
+			}
+			auto view = make_uniq<BaseTableRef>();
+			view->SetQualifiedName(Identifier(source_catalog), Identifier(floor.schema), Identifier(floor.table));
+			policy = std::move(view);
 		}
 		if (!get.projection_ids.empty()) {
 			throw InternalException("crossing: a scan of '%s' is projected before its row policy", floor.table);
@@ -108,7 +135,7 @@ private:
 		};
 		vector<unique_ptr<Expression>> expressions;
 		if (get.GetColumnIds().empty()) {
-			expressions.push_back(row_id());
+			expressions.push_back(is_view ? column(0) : row_id());
 		}
 		for (auto &index : get.GetColumnIds()) {
 			if (index.IsRowIdColumn()) {
@@ -135,6 +162,12 @@ private:
 };
 
 } // namespace
+
+TableFunction CrossingViewRowsFunction() {
+	return TableFunction(CROSSING_VIEW_ROWS_FUNCTION,
+	                     {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR}, ViewRowsScan,
+	                     ViewRowsBind);
+}
 
 void ApplyRowPolicies(Binder &binder, unique_ptr<LogicalOperator> &plan, const string &catalog,
                       const CrossingFloorResolver &resolver, CrossingVerb verb, bool reads_rows) {

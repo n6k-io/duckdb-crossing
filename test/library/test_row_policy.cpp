@@ -409,3 +409,59 @@ TEST_CASE("a row policy holds over many tenants and rows", "[policy]") {
 	        p.Far("SELECT count(*) FROM p WHERE id BETWEEN 10 AND 100 AND tenant = 1"));
 	REQUIRE(p.Far("SELECT count(*) FROM p WHERE x = -1 AND tenant <> 1") == Value::BIGINT(0));
 }
+
+namespace {
+
+struct PolicedView {
+	PolicedView() {
+		twin.Far("CREATE TABLE t(id INTEGER, v VARCHAR, tenant INTEGER)");
+		twin.Far("INSERT INTO t VALUES (1, '1', 1), (2, '2', 1), (3, 'oops', 2)");
+		twin.Far("CREATE VIEW everyone AS SELECT * FROM t");
+		twin.Far("CREATE VIEW first_tenant(a, b) AS SELECT id, v FROM t WHERE tenant = 1");
+		auto &far_context = *twin.store->con.context;
+		twin.store->floors = [this, &far_context](const CrossingFloor &floor) -> unique_ptr<TableRef> {
+			asked.push_back(floor.catalog + "/" + floor.schema + "." + floor.table);
+			if (floor.table != "everyone" || policy.empty()) {
+				return nullptr;
+			}
+			Parser parser(far_context);
+			parser.ParseQuery("SELECT * FROM memory.main.everyone WHERE " + policy);
+			auto select = unique_ptr_cast<SQLStatement, SelectStatement>(std::move(parser.statements[0]));
+			return make_uniq<SubqueryRef>(std::move(select), Identifier(floor.table));
+		};
+		twin.Attach();
+	}
+
+	string Read(const string &sql) {
+		return twin.Query(sql)->GetValue(0, 0).ToString();
+	}
+
+	Twin twin;
+	vector<string> asked;
+	string policy;
+};
+
+} // namespace
+
+TEST_CASE("a view is policed as itself, and the tables below it are not", "[policy][view]") {
+	PolicedView p;
+	p.policy = "tenant = 1";
+
+	REQUIRE(p.Read("SELECT string_agg(id, ',' ORDER BY id) FROM far.everyone") == "1,2");
+	REQUIRE(p.asked == vector<string> {"/main.everyone"});
+	REQUIRE(p.Read("SELECT count(*) FROM far.everyone") == "2");
+	REQUIRE(p.Read("SELECT count(*) FROM far.everyone WHERE v::INTEGER > 0") == "2");
+	REQUIRE(p.Read("SELECT count(*) FROM far.t WHERE EXISTS (SELECT 1 FROM far.everyone e WHERE e.id = t.id)") == "2");
+}
+
+TEST_CASE("a view with no policy still hides the rows its body filters out", "[policy][view]") {
+	PolicedView p;
+
+	REQUIRE(p.Read("SELECT count(*) FROM far.everyone") == "3");
+	REQUIRE(p.Read("SELECT count(*) FROM far.first_tenant") == "2");
+	REQUIRE(p.Read("SELECT count(*) FROM far.first_tenant WHERE b::INTEGER > 0") == "2");
+	REQUIRE(p.Read("SELECT string_agg(a, ',' ORDER BY a) FROM far.first_tenant") == "1,2");
+	for (auto &name : p.asked) {
+		REQUIRE(name != "/main.t");
+	}
+}
