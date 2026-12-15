@@ -1,5 +1,6 @@
 #include "internal/far_plan.hpp"
 
+#include "internal/row_policy.hpp"
 #include "internal/stream_sink.hpp"
 
 #include "duckdb/catalog/catalog.hpp"
@@ -334,7 +335,8 @@ void RegisterCrossingFarFunctions(DatabaseInstance &db) {
 	auto &system = Catalog::GetSystemCatalog(db);
 	auto transaction = CatalogTransaction::GetSystemTransaction(db);
 	for (auto &function : {SeamRowsFunction(CROSSING_SEAM_ROWS_FUNCTION, OrderPreservationType::NO_ORDER),
-	                       SeamRowsFunction(CROSSING_SEAM_ORDERED_ROWS_FUNCTION, OrderPreservationType::FIXED_ORDER)}) {
+	                       SeamRowsFunction(CROSSING_SEAM_ORDERED_ROWS_FUNCTION, OrderPreservationType::FIXED_ORDER),
+	                       CrossingViewRowsFunction()}) {
 		CreateTableFunctionInfo info(function);
 		info.on_conflict = OnCreateConflict::IGNORE_ON_CONFLICT;
 		system.CreateFunction(transaction, info);
