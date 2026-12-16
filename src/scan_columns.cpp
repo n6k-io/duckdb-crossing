@@ -33,14 +33,17 @@ void NarrowFragmentAndScanToRequestedColumns(LogicalGet &get, CrossingFragment &
 	auto bindings = fragment.plan->GetColumnBindings();
 	auto &emitted = fragment.plan->types;
 
-	vector<idx_t> wanted;
+	vector<column_t> wanted;
+	vector<idx_t> positions;
 	for (auto &column_index : get.GetColumnIds()) {
 		if (column_index.IsVirtualColumn()) {
 			continue;
 		}
 		auto column = column_index.GetPrimaryIndex();
-		if (column < bindings.size()) {
+		auto position = fragment.PositionOf(column);
+		if (position.IsValid()) {
 			wanted.push_back(column);
+			positions.push_back(position.GetIndex());
 		}
 	}
 	// Bail unless every id mapped: dropping one renumbers the columns the scan emits while the plan
@@ -54,10 +57,11 @@ void NarrowFragmentAndScanToRequestedColumns(LogicalGet &get, CrossingFragment &
 
 	vector<unique_ptr<Expression>> select_list;
 	vector<LogicalType> types;
-	for (auto column : wanted) {
+	for (idx_t i = 0; i < wanted.size(); i++) {
+		auto position = positions[i];
 		select_list.push_back(
-		    make_uniq<BoundColumnRefExpression>(get.names[column], emitted[column], bindings[column]));
-		types.push_back(emitted[column]);
+		    make_uniq<BoundColumnRefExpression>(get.names[wanted[i]], emitted[position], bindings[position]));
+		types.push_back(emitted[position]);
 	}
 
 	auto projection = make_uniq<LogicalProjection>(get.table_index, std::move(select_list));

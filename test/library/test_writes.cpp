@@ -265,6 +265,28 @@ TEST_CASE("a delete returning rows returns whole rows", "[writes]") {
 	REQUIRE(Scalar(twin, "SELECT count(*) FROM orders") == Value::BIGINT(4));
 }
 
+TEST_CASE("a delete returning rows filters on target by the column its WHERE names", "[writes][returning]") {
+	Twin twin;
+	twin.store->refused_functions.insert("upper");
+
+	SECTION("beside a column of another type") {
+		twin.Far("CREATE TABLE p(id INTEGER PRIMARY KEY, a INTEGER, b VARCHAR)");
+		twin.Far("INSERT INTO p VALUES (1, 10, 'keep'), (2, 20, 'x')");
+	}
+	SECTION("beside a column of the same type") {
+		twin.Far("CREATE TABLE p(id INTEGER PRIMARY KEY, a VARCHAR, b VARCHAR)");
+		twin.Far("INSERT INTO p VALUES (1, 'x', 'keep'), (2, 'other', 'x')");
+	}
+	twin.Attach();
+
+	auto result = twin.Query("DELETE FROM far.p WHERE upper(b) = 'X' RETURNING id");
+
+	REQUIRE(!twin.LastWrite().Mentions("upper"));
+	REQUIRE(result->RowCount() == 1);
+	REQUIRE(result->GetValue(0, 0) == Value::INTEGER(2));
+	REQUIRE(Scalar(twin, "SELECT id FROM p") == Value::INTEGER(1));
+}
+
 TEST_CASE("a delete reports what the source removed", "[writes]") {
 	Twin twin;
 	twin.Seed();

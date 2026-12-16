@@ -33,6 +33,15 @@ idx_t CrossingFragment::IncludeRowId() {
 	return row_id_column.GetIndex();
 }
 
+optional_idx CrossingFragment::PositionOf(column_t column) const {
+	for (idx_t i = 0; i < projected_columns.size(); i++) {
+		if (projected_columns[i] == column) {
+			return i;
+		}
+	}
+	return optional_idx();
+}
+
 void CrossingFragment::SealFloor(const LogicalOperator &node) {
 	if (sealed_floor) {
 		throw InternalException("crossing: the floor is already sealed");
