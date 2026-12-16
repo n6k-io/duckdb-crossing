@@ -971,8 +971,12 @@ private:
 				throw NotImplementedException("substrait: duplicate eliminated join");
 			}
 			for (auto &condition : cmp.conditions) {
-				parts.push_back(
-				    Comparison(condition.GetComparisonType(), condition.GetLHS(), condition.GetRHS(), scope));
+				if (condition.IsComparison()) {
+					parts.push_back(
+					    Comparison(condition.GetComparisonType(), condition.GetLHS(), condition.GetRHS(), scope));
+				} else {
+					parts.push_back(Expr(condition.GetJoinExpression(), scope));
+				}
 			}
 		} else if (op.type == LogicalOperatorType::LOGICAL_ANY_JOIN) {
 			parts.push_back(Expr(*op.Cast<LogicalAnyJoin>().condition, scope));
