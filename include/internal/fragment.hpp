@@ -49,6 +49,9 @@ struct CrossingFragment {
 	//! The floor reads far's row id too, as a column past the table's. Its position.
 	idx_t IncludeRowId();
 
+	//! Where the plan emits a column id of the scan above; invalid when it does not.
+	optional_idx PositionOf(column_t column) const;
+
 	void SealFloor(const LogicalOperator &node);
 	void RebuildPlanForColumns(const vector<column_t> &columns);
 	void AdoptTableIndex(TableIndex index);

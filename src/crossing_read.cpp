@@ -193,15 +193,8 @@ PhysicalOperator &LogicalCrossingRead::CreatePlan(ClientContext &context, Physic
 	CrossingRemoteColumns columns;
 	columns.received = fragment.output_types;
 	for (auto &column : column_ids) {
-		auto id = column.GetPrimaryIndex();
-		auto position = CrossingRemoteColumns::NULL_COLUMN;
-		for (idx_t p = 0; p < fragment.projected_columns.size(); p++) {
-			if (fragment.projected_columns[p] == id) {
-				position = p;
-				break;
-			}
-		}
-		columns.positions.push_back(position);
+		auto position = fragment.PositionOf(column.GetPrimaryIndex());
+		columns.positions.push_back(position.IsValid() ? position.GetIndex() : CrossingRemoteColumns::NULL_COLUMN);
 	}
 	auto &catalog = ReadingCatalog(context, *bind_data);
 	auto &attach = CrossingAttach::Of(catalog);
