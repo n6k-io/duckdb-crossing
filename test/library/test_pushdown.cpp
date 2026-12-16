@@ -144,6 +144,19 @@ TEST_CASE("a join of two tables of one source is one query on the source", "[pus
 	REQUIRE(call.rows.size() == 4);
 }
 
+TEST_CASE("a join condition that does not compare one side with the other crosses", "[pushdown]") {
+	auto join = GENERATE(as<string> {}, "INNER", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI");
+	auto condition = GENERATE(as<string> {}, "o.amt > 100", "c.cname > 'b'", "o.id + c.tenant > 3", "o.id > c.tenant");
+	Twin twin;
+	twin.Seed();
+
+	twin.Same("SELECT * FROM far.orders o " + join + " JOIN far.customers c ON o.tenant = c.tenant AND " + condition);
+
+	auto &call = twin.LastRead();
+	REQUIRE(HasJoin(call));
+	REQUIRE(call.tables.size() == 2);
+}
+
 TEST_CASE("an IN over one source's tables is one query on the source", "[pushdown]") {
 	Twin twin;
 	twin.Seed();
