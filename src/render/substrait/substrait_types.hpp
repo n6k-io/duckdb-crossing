@@ -12,6 +12,7 @@ static constexpr const char *SUBSTRAIT_DUCKDB_URI = "https://duckdb.org/substrai
 static constexpr const char *SUBSTRAIT_TYPE_URL_PREFIX = "type.googleapis.com/crossing.";
 static constexpr int SUBSTRAIT_MINOR_VERSION = 98;
 static constexpr const char *SUBSTRAIT_COMPAT_ESCAPE = "compat_escape";
+static constexpr const char *SUBSTRAIT_COMPAT_SINGLE_ROWS = "compat_single_rows";
 
 duckdb_yyjson::yyjson_mut_val *SubstraitTypeToJson(duckdb_yyjson::yyjson_mut_doc *doc, const LogicalType &type);
 LogicalType SubstraitTypeFromJson(ClientContext &context, duckdb_yyjson::yyjson_val *type);

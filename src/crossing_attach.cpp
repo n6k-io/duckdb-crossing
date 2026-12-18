@@ -557,6 +557,9 @@ shared_ptr<CrossingRemoteStatement> CrossingAttach::RemoteStatement(ClientContex
 		remote.DrainStatement(&context);
 		slot.statement = make_shared_ptr<CrossingRemoteStatement>(remote);
 		slot.statement->SetAutoCommit(context.transaction.IsAutoCommit());
+		slot.statement->SetSingleRows(Settings::Get<ScalarSubqueryErrorOnMultipleRowsSetting>(context)
+		                                  ? SubstraitSingleRows::ERROR_ON_MANY
+		                                  : SubstraitSingleRows::ANY);
 		slot.statement_query = query;
 	}
 	return slot.statement;

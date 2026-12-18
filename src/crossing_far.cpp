@@ -13,6 +13,7 @@
 #include "duckdb/common/sql_identifier.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/main/query_parameters.hpp"
+#include "duckdb/main/settings.hpp"
 #include "duckdb/parser/parsed_data/alter_info.hpp"
 #include "duckdb/parser/parsed_data/create_view_info.hpp"
 #include "duckdb/parser/parsed_data/drop_info.hpp"
@@ -33,6 +34,37 @@
 #include <algorithm>
 
 namespace duckdb {
+
+namespace {
+
+//! Holds one of the connection's settings at a value until it goes, then puts back what was there.
+class HeldSetting {
+public:
+	HeldSetting(ClientContext &context, idx_t index_p, Value value)
+	    : settings(ClientConfig::GetConfig(context).user_settings), index(index_p), was_set(settings.IsSet(index)) {
+		if (was_set) {
+			settings.TryGetSetting(DBConfig::GetConfig(context).user_settings, index, was);
+		}
+		settings.SetUserSetting(index, std::move(value));
+	}
+	~HeldSetting() {
+		if (was_set) {
+			settings.SetUserSetting(index, was);
+		} else {
+			settings.ClearSetting(index);
+		}
+	}
+	HeldSetting(const HeldSetting &) = delete;
+	HeldSetting &operator=(const HeldSetting &) = delete;
+
+private:
+	LocalUserSettings &settings;
+	idx_t index;
+	bool was_set;
+	Value was;
+};
+
+} // namespace
 
 CrossingFar::CrossingFar(Connection &connection_p, string catalog_p, CrossingFarOptions options_p)
     : connection(connection_p), catalog(std::move(catalog_p)), options(std::move(options_p)) {
@@ -132,6 +164,7 @@ bool CrossingFar::RunStatement(CrossingLink &link, CrossingStream &control, cons
 	unique_ptr<Planner> planner;
 	vector<shared_ptr<Binder>> slice_binders;
 	unique_ptr<QueryResult> result;
+	unique_ptr<HeldSetting> single_rows;
 	try {
 		{
 			lock_guard<mutex> guard(lock);
@@ -141,6 +174,11 @@ bool CrossingFar::RunStatement(CrossingLink &link, CrossingStream &control, cons
 			running = failure;
 		}
 		auto decoded = DecodeSubstraitSlices(connection, catalog, frame.plan, options.catalogs, options.floors);
+		if (decoded.single_rows != SubstraitSingleRows::UNSTATED) {
+			single_rows =
+			    make_uniq<HeldSetting>(context, ScalarSubqueryErrorOnMultipleRowsSetting::SettingIndex,
+			                           Value::BOOLEAN(decoded.single_rows == SubstraitSingleRows::ERROR_ON_MANY));
+		}
 		for (auto &seam : decoded.seams) {
 			auto inbox = make_shared_ptr<CrossingSeamInbox>(context, seam.types, seam.ordered, frame.streams);
 			inbox->estimate = seam.estimate;
@@ -221,6 +259,7 @@ bool CrossingFar::RunStatement(CrossingLink &link, CrossingStream &control, cons
 		run_error = ErrorData(ex);
 	}
 	result.reset();
+	single_rows.reset();
 	{
 		lock_guard<mutex> guard(lock);
 		if (cancelled.HasError()) {

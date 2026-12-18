@@ -15,6 +15,9 @@
 
 namespace duckdb {
 
+//! What a plan states of DuckDB's `scalar_subquery_error_on_multiple_rows` on each single join it holds.
+enum class SubstraitSingleRows : uint8_t { UNSTATED, ERROR_ON_MANY, ANY };
+
 //! Complete: rows the plan holds are written into the JSON.
 string RenderSubstraitJson(const LogicalOperator &plan);
 
@@ -78,7 +81,8 @@ struct SubstraitSlice {
 };
 
 //! A statement's slices as one Substrait plan, one relation each.
-string RenderSubstraitSlices(const vector<SubstraitSlice> &slices);
+string RenderSubstraitSlices(const vector<SubstraitSlice> &slices,
+                             SubstraitSingleRows single_rows = SubstraitSingleRows::UNSTATED);
 
 struct DecodedSeam {
 	idx_t id = 0;
@@ -103,6 +107,7 @@ struct DecodedSlice {
 struct DecodedStatement {
 	vector<DecodedSlice> slices;
 	vector<DecodedSeam> seams;
+	SubstraitSingleRows single_rows = SubstraitSingleRows::UNSTATED;
 };
 
 DecodedStatement DecodeSubstraitSlices(Connection &conn, const string &catalog, const string &json,

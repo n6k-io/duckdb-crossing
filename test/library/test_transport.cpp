@@ -268,3 +268,32 @@ TEST_CASE("a LIKE without an escape crosses with no options", "[transport][like]
 	REQUIRE(wire.find("compat_escape") == string::npos);
 	REQUIRE(DecodeError(twin, wire) == "");
 }
+
+TEST_CASE("compat_single_rows is refused off a single join and outside error or any", "[transport][single_rows]") {
+	Twin twin;
+	twin.Seed();
+	auto compat = [](const string &value) {
+		return "\"advancedExtension\":{\"enhancement\":{\"@type\":\"type.googleapis.com/"
+		       "crossing.Compat\",\"options\":[{"
+		       "\"name\":\"compat_single_rows\",\"preference\":[\"" +
+		       value + "\"]}]}},";
+	};
+
+	twin.Query("SELECT o.id, c.cname FROM far.orders o LEFT JOIN far.customers c ON o.tenant = c.tenant");
+	auto left = twin.LastRead().wire;
+	REQUIRE(left.find("\"type\":\"JOIN_TYPE_LEFT\"") != string::npos);
+	REQUIRE_THAT(DecodeError(twin, StringUtil::Replace(left, "\"type\":\"JOIN_TYPE_LEFT\"",
+	                                                   compat("any") + "\"type\":\"JOIN_TYPE_LEFT\"")),
+	             Catch::Contains("only a single join takes compat_single_rows"));
+
+	twin.Query("SELECT id, (SELECT cname FROM far.customers c WHERE c.tenant = o.tenant) FROM far.orders o");
+	auto single = twin.LastRead().wire;
+	REQUIRE(single.find("\"type\":\"JOIN_TYPE_LEFT_SINGLE\"") != string::npos);
+	auto with = [&](const string &value) {
+		return StringUtil::Replace(single, "\"type\":\"JOIN_TYPE_LEFT_SINGLE\"",
+		                           compat(value) + "\"type\":\"JOIN_TYPE_LEFT_SINGLE\"");
+	};
+	REQUIRE(DecodeError(twin, with("any")) == "");
+	REQUIRE(DecodeError(twin, with("error")) == "");
+	REQUIRE_THAT(DecodeError(twin, with("most")), Catch::Contains("compat_single_rows is one of error or any"));
+}

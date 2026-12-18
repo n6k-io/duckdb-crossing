@@ -273,7 +273,7 @@ void CrossingRemoteStatement::Start() {
 				slices.push_back(slice);
 				frame.slices.push_back(slice.id);
 			}
-			frame.plan = RenderSubstraitSlices(slices);
+			frame.plan = RenderSubstraitSlices(slices, single_rows);
 			frame.ends_transaction = auto_commit && !writes && !remote.Used();
 			remote.StatementSent(frame.ends_transaction);
 			SendControl(remote.Control(), frame.Encode());

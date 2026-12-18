@@ -197,6 +197,7 @@ public:
 			out.slices.push_back(std::move(slice));
 		}
 		out.seams = std::move(seams);
+		out.single_rows = single_rows;
 		return out;
 	}
 
@@ -227,6 +228,40 @@ private:
 		unique_ptr<QueryNode> node;
 		idx_t width = 0;
 	};
+
+	void ReadSingleRows(yyjson_val *join) {
+		auto *compat = yyjson_obj_get(yyjson_obj_get(join, "advancedExtension"), "enhancement");
+		if (!compat) {
+			return;
+		}
+		if (!DetailIs(compat, "Compat")) {
+			throw InvalidInputException("substrait: a join's enhancement is crossing.Compat or nothing");
+		}
+		if (StrOf(join, "type") != "JOIN_TYPE_LEFT_SINGLE") {
+			throw InvalidInputException("substrait: only a single join takes %s", SUBSTRAIT_COMPAT_SINGLE_ROWS);
+		}
+		size_t idx, max;
+		yyjson_val *option;
+		yyjson_arr_foreach(yyjson_obj_get(compat, "options"), idx, max, option) {
+			if (StrOf(option, "name") != SUBSTRAIT_COMPAT_SINGLE_ROWS) {
+				throw InvalidInputException("substrait: a single join takes no option '%s'", StrOf(option, "name"));
+			}
+			auto values = StrArrayOf(option, "preference");
+			SubstraitSingleRows said;
+			if (values.size() == 1 && values[0] == "error") {
+				said = SubstraitSingleRows::ERROR_ON_MANY;
+			} else if (values.size() == 1 && values[0] == "any") {
+				said = SubstraitSingleRows::ANY;
+			} else {
+				throw InvalidInputException("substrait: %s is one of error or any", SUBSTRAIT_COMPAT_SINGLE_ROWS);
+			}
+			if (single_rows != SubstraitSingleRows::UNSTATED && single_rows != said) {
+				throw NotImplementedException("substrait: the single joins of one plan state different %s",
+				                              SUBSTRAIT_COMPAT_SINGLE_ROWS);
+			}
+			single_rows = said;
+		}
+	}
 
 	static bool DetailIs(yyjson_val *detail, const string &kind) {
 		return StrOf(detail, "@type") == string(SUBSTRAIT_TYPE_URL_PREFIX) + kind;
@@ -1299,6 +1334,7 @@ private:
 			return Aggregate(aggregate);
 		}
 		if (auto *join = yyjson_obj_get(node, "join")) {
+			ReadSingleRows(join);
 			return JoinLike(Require(join, "left"), Require(join, "right"), StrOf(join, "type"),
 			                yyjson_obj_get(join, "expression"), JoinRefType::REGULAR);
 		}
@@ -1364,6 +1400,7 @@ private:
 	bool write_reads_rows = true;
 	vector<DecodedSeam> seams;
 	std::unordered_map<uint64_t, string> functions;
+	SubstraitSingleRows single_rows = SubstraitSingleRows::UNSTATED;
 	std::unordered_map<uint64_t, idx_t> cte_widths;
 };
 

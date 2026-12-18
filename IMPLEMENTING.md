@@ -100,20 +100,21 @@ Whatever Substrait cannot express stays on near.
 
 Writes on far run after the statement's reads have finished, and one at a time, so a transaction never scans a table while changing it.
 
-### Function options
+### Compat options
 
-Where engines read a function differently, a call states which reading it means in a Substrait function option. An option crossing defines is named `compat_*` and holds one value in `preference`. A call without it means DuckDB's reading.
+Where engines read a plan differently, the plan states which reading it means in a `compat_*` option: `{"name": ..., "preference": [<one value>]}`. A function call holds its options in the Substrait function's `options`; a join, in a `crossing.Compat` detail `{"options": [...]}` as its `advancedExtension.enhancement`. Without an option, the reading is DuckDB's.
 
 | Option | On | Value | Without it |
 |---|---|---|---|
 | `compat_escape` | `like`, `not_like`, `ilike`, `not_ilike` | the one escape character of `LIKE ... ESCAPE` | no escape character: `\` matches itself |
+| `compat_single_rows` | a `JOIN_TYPE_LEFT_SINGLE` join | `error`: a left row meeting more than one right row fails the statement; `any`: any one of them will do | far's own `scalar_subquery_error_on_multiple_rows` |
 
 ```json
 {"scalarFunction": {"functionReference": 1, "outputType": {"bool": {}}, "arguments": [...],
   "options": [{"name": "compat_escape", "preference": ["!"]}]}}
 ```
 
-Far refuses `compat_escape` on any other function.
+Near states `compat_single_rows` on every single join, from its own `scalar_subquery_error_on_multiple_rows`, and far holds that setting at its value while the statement runs; one plan's single joins state one value. Far refuses `compat_escape` on any other function, and `compat_single_rows` on any other join or with a value not listed.
 
 ## Transactions
 
