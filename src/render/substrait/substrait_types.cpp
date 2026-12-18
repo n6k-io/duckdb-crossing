@@ -300,6 +300,35 @@ std::string SubstraitFunctionUri(const std::string &substrait_name) {
 	return "https://github.com/substrait-io/substrait/blob/main/extensions/functions_" + it->second + ".yaml";
 }
 
+namespace {
+
+const std::unordered_map<std::string, std::string> &EscapeToPlainLike() {
+	static const std::unordered_map<std::string, std::string> map = {
+	    {"like_escape", "~~"},
+	    {"not_like_escape", "!~~"},
+	    {"ilike_escape", "~~*"},
+	    {"not_ilike_escape", "!~~*"},
+	};
+	return map;
+}
+
+} // namespace
+
+std::string LikeWithoutEscape(const std::string &duckdb_name) {
+	auto &map = EscapeToPlainLike();
+	auto it = map.find(duckdb_name);
+	return it == map.end() ? std::string() : it->second;
+}
+
+std::string LikeWithEscape(const std::string &duckdb_name) {
+	for (auto &entry : EscapeToPlainLike()) {
+		if (entry.second == duckdb_name) {
+			return entry.first;
+		}
+	}
+	return std::string();
+}
+
 std::string SerializeAndFree(yyjson_mut_doc *doc) {
 	size_t len = 0;
 	auto *json = yyjson_mut_write(doc, 0, &len);

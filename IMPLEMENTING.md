@@ -100,6 +100,21 @@ Whatever Substrait cannot express stays on near.
 
 Writes on far run after the statement's reads have finished, and one at a time, so a transaction never scans a table while changing it.
 
+### Function options
+
+Where engines read a function differently, a call states which reading it means in a Substrait function option. An option crossing defines is named `compat_*` and holds one value in `preference`. A call without it means DuckDB's reading.
+
+| Option | On | Value | Without it |
+|---|---|---|---|
+| `compat_escape` | `like`, `not_like`, `ilike`, `not_ilike` | the one escape character of `LIKE ... ESCAPE` | no escape character: `\` matches itself |
+
+```json
+{"scalarFunction": {"functionReference": 1, "outputType": {"bool": {}}, "arguments": [...],
+  "options": [{"name": "compat_escape", "preference": ["!"]}]}}
+```
+
+Far refuses `compat_escape` on any other function.
+
 ## Transactions
 
 A statement's failure on either side reaches the other: near closes its streams with the error, and far's errors arrive with their type. A commit that fails on far fails the statement. Nothing is undone elsewhere, so commit is not atomic across sources or between near and far.

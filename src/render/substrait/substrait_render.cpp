@@ -571,12 +571,38 @@ private:
 	}
 
 	yyjson_mut_val *Call(const string &duckdb_name, const LogicalType &return_type,
-	                     const vector<yyjson_mut_val *> &args) {
+	                     const vector<yyjson_mut_val *> &args, yyjson_mut_val *options = nullptr) {
 		auto *fn = yyjson_mut_obj(doc);
 		yyjson_mut_obj_add_uint(doc, fn, "functionReference", FunctionAnchor(duckdb_name));
 		yyjson_mut_obj_add_val(doc, fn, "outputType", Type(return_type));
 		yyjson_mut_obj_add_val(doc, fn, "arguments", Arguments(args));
+		if (options) {
+			yyjson_mut_obj_add_val(doc, fn, "options", options);
+		}
 		return Wrap("scalarFunction", fn);
+	}
+
+	yyjson_mut_val *Option(const char *name, const string &value) {
+		auto *option = yyjson_mut_obj(doc);
+		yyjson_mut_obj_add_str(doc, option, "name", name);
+		auto *preference = yyjson_mut_arr(doc);
+		yyjson_mut_arr_add_strcpy(doc, preference, value.c_str());
+		yyjson_mut_obj_add_val(doc, option, "preference", preference);
+		auto *options = yyjson_mut_arr(doc);
+		yyjson_mut_arr_add_val(options, option);
+		return options;
+	}
+
+	yyjson_mut_val *TryLikeEscape(const BoundFunctionExpression &fn, const vector<ColumnBinding> &scope) {
+		auto plain = LikeWithoutEscape(fn.Function().GetName().GetIdentifierName());
+		auto &children = fn.GetChildren();
+		Value escape;
+		if (plain.empty() || children.size() != 3 || !TryConstantValue(*children[2], escape) || escape.IsNull() ||
+		    escape.type().id() != LogicalTypeId::VARCHAR) {
+			return nullptr;
+		}
+		return Call(plain, fn.GetReturnType(), {Expr(*children[0], scope), Expr(*children[1], scope)},
+		            Option(SUBSTRAIT_COMPAT_ESCAPE, StringValue::Get(escape)));
 	}
 
 	yyjson_mut_val *Comparison(ExpressionType type, const Expression &left, const Expression &right,
@@ -759,6 +785,9 @@ private:
 				return fn.GetExpressionType() == ExpressionType::COMPARE_NOT_BETWEEN
 				           ? Call("not", LogicalType::BOOLEAN, {between})
 				           : between;
+			}
+			if (auto *like = TryLikeEscape(fn, scope)) {
+				return like;
 			}
 			vector<yyjson_mut_val *> args;
 			for (auto &child : fn.GetChildren()) {
