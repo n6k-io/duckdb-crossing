@@ -276,7 +276,8 @@ Value EmptyAggregateValue(BoundAggregateExpression &aggr) {
 
 class Renderer {
 public:
-	Renderer() : doc(yyjson_mut_doc_new(nullptr)) {
+	explicit Renderer(SubstraitSingleRows single_rows_p = SubstraitSingleRows::UNSTATED)
+	    : doc(yyjson_mut_doc_new(nullptr)), single_rows(single_rows_p) {
 	}
 
 	string Render(const LogicalOperator &plan) {
@@ -1034,6 +1035,14 @@ private:
 			yyjson_mut_obj_add_val(doc, rel, "expression", expression);
 		}
 		yyjson_mut_obj_add_str(doc, rel, "type", type_name);
+		if (join.join_type == JoinType::SINGLE && single_rows != SubstraitSingleRows::UNSTATED) {
+			auto *compat = Detail("Compat");
+			auto value = single_rows == SubstraitSingleRows::ANY ? "any" : "error";
+			yyjson_mut_obj_add_val(doc, compat, "options", Option(SUBSTRAIT_COMPAT_SINGLE_ROWS, value));
+			auto *extension = yyjson_mut_obj(doc);
+			yyjson_mut_obj_add_val(doc, extension, "enhancement", compat);
+			yyjson_mut_obj_add_val(doc, rel, "advancedExtension", extension);
+		}
 		auto *wrapped = Wrap("join", rel);
 		if (join.left_projection_map.empty() && join.right_projection_map.empty()) {
 			return wrapped;
@@ -1307,6 +1316,7 @@ private:
 	}
 
 	yyjson_mut_doc *doc;
+	SubstraitSingleRows single_rows;
 	optional_ptr<const SubstraitSlice> seam_slice;
 	std::unordered_map<string, uint32_t> anchors;
 	vector<FunctionEntry> function_list;
@@ -1320,8 +1330,8 @@ string RenderSubstraitJson(const LogicalOperator &plan) {
 	return renderer.Render(plan);
 }
 
-string RenderSubstraitSlices(const vector<SubstraitSlice> &slices) {
-	Renderer renderer;
+string RenderSubstraitSlices(const vector<SubstraitSlice> &slices, SubstraitSingleRows single_rows) {
+	Renderer renderer(single_rows);
 	return renderer.Render(slices);
 }
 

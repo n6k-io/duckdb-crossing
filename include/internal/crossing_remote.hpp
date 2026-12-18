@@ -97,6 +97,9 @@ public:
 	void SetAutoCommit(bool auto_commit_p) {
 		auto_commit = auto_commit_p;
 	}
+	void SetSingleRows(SubstraitSingleRows single_rows_p) {
+		single_rows = single_rows_p;
+	}
 	void Add(CrossingRemoteSlice slice, bool seam_ordered, optional_idx seam_estimate);
 	void Planned(PhysicalOperator &op);
 	bool WasPlanned(const PhysicalOperator &op);
@@ -121,6 +124,7 @@ private:
 	vector<Added> added;
 	vector<const PhysicalOperator *> planned;
 	bool auto_commit = false;
+	SubstraitSingleRows single_rows = SubstraitSingleRows::UNSTATED;
 	bool started = false;
 	bool finished = false;
 	ErrorData start_error;
