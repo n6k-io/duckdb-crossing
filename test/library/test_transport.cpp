@@ -224,3 +224,47 @@ TEST_CASE("what the source cannot render is never offered to it", "[transport]")
 	twin.Same("SELECT id, name FROM far.orders WHERE name SIMILAR TO 'a.*' ORDER BY id");
 	twin.Same("SELECT id FROM far.orders ORDER BY id LIMIT 50 PERCENT");
 }
+
+TEST_CASE("a LIKE with an escape crosses as like with a compat_escape option", "[transport][like]") {
+	Twin twin;
+	twin.Far("CREATE TABLE p(s VARCHAR)");
+	twin.Far("INSERT INTO p VALUES ('a%'), ('ab'), ('a!'), ('A%'), ('Ab')");
+	twin.Attach();
+
+	auto form =
+	    GENERATE(as<std::pair<string, string>> {}, std::make_pair("LIKE", "like"), std::make_pair("NOT LIKE", "like"),
+	             std::make_pair("ILIKE", "ilike"), std::make_pair("NOT ILIKE", "ilike"));
+	INFO(form.first);
+	auto where = "s " + form.first + " 'a!%' ESCAPE '!'";
+
+	twin.Same("SELECT s FROM far.p WHERE " + where + " ORDER BY s", "SELECT s FROM p WHERE " + where + " ORDER BY s");
+
+	auto wire = twin.LastRead().wire;
+	REQUIRE(wire.find("\"name\":\"" + form.second + "\"") != string::npos);
+	REQUIRE(wire.find("\"name\":\"" + form.second + "_escape\"") == string::npos);
+	REQUIRE(wire.find("\"options\":[{\"name\":\"compat_escape\",\"preference\":[\"!\"]}]") != string::npos);
+
+	auto &con = twin.store->con;
+	auto catalog = Collected(con.Query("SELECT current_database()"))->GetValue(0, 0).ToString();
+	auto decoded = Collected(DecodeSubstraitJson(con, catalog, wire)->Execute());
+	auto expected = Collected(con.Query("SELECT s FROM p WHERE " + where + " ORDER BY s"));
+	REQUIRE(!decoded->HasError());
+	REQUIRE(decoded->RowCount() == expected->RowCount());
+	for (idx_t r = 0; r < expected->RowCount(); r++) {
+		REQUIRE(decoded->GetValue(0, r) == expected->GetValue(0, r));
+	}
+}
+
+TEST_CASE("a LIKE without an escape crosses with no options", "[transport][like]") {
+	Twin twin;
+	twin.Far("CREATE TABLE p(s VARCHAR)");
+	twin.Far("INSERT INTO p VALUES ('a!'), ('ab'), ('abc')");
+	twin.Attach();
+
+	twin.Same("SELECT s FROM far.p WHERE s LIKE 'a_' ORDER BY s", "SELECT s FROM p WHERE s LIKE 'a_' ORDER BY s");
+
+	auto wire = twin.LastRead().wire;
+	REQUIRE(wire.find("\"name\":\"like\"") != string::npos);
+	REQUIRE(wire.find("compat_escape") == string::npos);
+	REQUIRE(DecodeError(twin, wire) == "");
+}

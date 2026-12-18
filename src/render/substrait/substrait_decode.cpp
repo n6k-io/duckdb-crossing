@@ -625,7 +625,33 @@ private:
 				args[i]->SetAlias(Identifier(fields[i].first));
 			}
 		}
+		string escape;
+		if (TryCompatEscape(node, escape)) {
+			auto with_escape = LikeWithEscape(DuckDBFunctionName(name));
+			if (with_escape.empty()) {
+				throw InvalidInputException("substrait: '%s' takes no %s option", name, SUBSTRAIT_COMPAT_ESCAPE);
+			}
+			args.push_back(ConstantExpression::FromValue(Value(escape)));
+			return make_uniq<FunctionExpression>(Identifier(with_escape), std::move(args));
+		}
 		return make_uniq<FunctionExpression>(Identifier(DuckDBFunctionName(name)), std::move(args));
+	}
+
+	static bool TryCompatEscape(yyjson_val *fn, string &out) {
+		size_t idx, max;
+		yyjson_val *option;
+		yyjson_arr_foreach(yyjson_obj_get(fn, "options"), idx, max, option) {
+			if (StrOf(option, "name") != SUBSTRAIT_COMPAT_ESCAPE) {
+				continue;
+			}
+			auto *preference = yyjson_obj_get(option, "preference");
+			if (yyjson_arr_size(preference) != 1 || !yyjson_is_str(yyjson_arr_get_first(preference))) {
+				throw InvalidInputException("substrait: %s takes one string", SUBSTRAIT_COMPAT_ESCAPE);
+			}
+			out = yyjson_get_str(yyjson_arr_get_first(preference));
+			return true;
+		}
+		return false;
 	}
 
 	static bool ApplyBound(yyjson_val *bound, bool lower, bool range, WindowBoundary &out,
